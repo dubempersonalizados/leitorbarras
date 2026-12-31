@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102b4e">
+  <meta name="description" content="Leitor móvel de código de barras para registro de ponto.">
+  <title>Registro de Ponto | Leitor</title>
+
+  <!-- Leitura de códigos de barras no navegador. -->
+  <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+
+  <style>
+    :root {
+      color-scheme: light;
+      --navy: #102b4e;
+      --navy-deep: #0a1d35;
+      --navy-soft: #1b416d;
+      --orange: #f28c28;
+      --orange-dark: #d96d0b;
+      --ink: #182536;
+      --muted: #687789;
+      --surface: #ffffff;
+      --page: #f2f5f9;
+      --line: #e2e8f0;
+      --green: #16834b;
+      --green-bg: #e9f7ef;
+      --red: #c53d43;
+      --red-bg: #fff0f0;
+      --shadow: 0 18px 48px rgba(12, 34, 59, .12);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { min-height: 100%; background: var(--page); }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 90% 0%, rgba(242,140,40,.12), transparent 24rem),
+        linear-gradient(180deg, #edf2f8 0%, var(--page) 42%);
+    }
+    button, input { font: inherit; }
+    button { -webkit-tap-highlight-color: transparent; }
+    .shell { width: min(100% - 28px, 620px); margin: 0 auto; padding: 22px 0 30px; }
+
+    .topbar {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      padding: 10px 12px 20px;
+    }
+    .brand-logo {
+      display: block; width: min(210px, 58vw); max-height: 92px;
+      object-fit: contain; margin: 0 auto 14px;
+      filter: drop-shadow(0 5px 10px rgba(10,29,53,.08));
+    }
+    .eyebrow {
+      margin: 0 0 5px; color: var(--orange-dark); font-size: .72rem;
+      font-weight: 800; letter-spacing: .16em; text-transform: uppercase;
+    }
+    h1 { margin: 0; color: var(--navy); font-size: clamp(1.45rem, 5vw, 2rem); letter-spacing: -.045em; }
+    .subtitle { margin: 7px 0 0; color: var(--muted); font-size: .92rem; }
+
+    .panel {
+      overflow: hidden; background: var(--surface); border: 1px solid rgba(218,226,236,.9);
+      border-radius: 24px; box-shadow: var(--shadow);
+    }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 18px 20px; color: white; background: linear-gradient(115deg, var(--navy-deep), var(--navy-soft));
+    }
+    .panel-title { display: flex; align-items: center; gap: 11px; font-weight: 750; }
+    .panel-title svg { flex: 0 0 auto; color: #ffad52; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px;
+      border: 1px solid rgba(255,255,255,.2); border-radius: 999px;
+      color: #eaf1fa; font-size: .7rem; font-weight: 700; white-space: nowrap;
+    }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #8c9bad; }
+    .live-pill.active .live-dot { background: #54d68a; box-shadow: 0 0 0 4px rgba(84,214,138,.14); }
+
+    .scanner-wrap { padding: 18px 18px 0; }
+    .camera-stage {
+      position: relative; display: grid; place-items: center; overflow: hidden;
+      width: 100%; aspect-ratio: 4 / 3; min-height: 220px; max-height: 390px;
+      border-radius: 17px; background:
+        radial-gradient(ellipse at center, #203a59 0%, #0a1b30 78%);
+      isolation: isolate;
+    }
+    video {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; opacity: 0; transition: opacity .25s ease;
+    }
+    video.ready { opacity: 1; }
+    .camera-placeholder {
+      z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 20px; color: #d6e0ec; text-align: center;
+    }
+    .camera-placeholder svg { color: #f5a044; }
+    .camera-placeholder strong { font-size: .95rem; }
+    .camera-placeholder span { max-width: 260px; color: #aebed0; font-size: .78rem; line-height: 1.5; }
+    .scan-frame {
+      display: none; position: absolute; z-index: 2; left: 11%; right: 11%; top: 30%; height: 40%;
+      border: 2px solid var(--orange); border-radius: 12px;
+      box-shadow: 0 0 0 999px rgba(5,15,28,.22);
+      pointer-events: none;
+    }
+    .scan-frame::after {
+      content: ""; position: absolute; left: 4%; right: 4%; top: 50%; height: 2px;
+      background: linear-gradient(90deg, transparent, #ffb15c, transparent);
+      box-shadow: 0 0 12px #ff9b35; animation: scan 2s ease-in-out infinite;
+    }
+    .camera-stage.scanning .scan-frame { display: block; }
+    .camera-stage.scanning .camera-placeholder { display: none; }
+    @keyframes scan { 0%,100% { transform: translateY(-34px); opacity: .5; } 50% { transform: translateY(34px); opacity: 1; } }
+
+    .camera-hint { margin: 12px 2px 0; color: var(--muted); font-size: .8rem; text-align: center; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 17px 18px 19px; }
+    .btn {
+      min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+      padding: 12px 14px; border: 0; border-radius: 13px; cursor: pointer;
+      font-size: .88rem; font-weight: 750; transition: transform .15s ease, filter .15s ease, opacity .15s ease;
+    }
+    .btn:active { transform: scale(.98); }
+    .btn:disabled { cursor: not-allowed; opacity: .48; }
+    .btn-primary { color: #fff; background: linear-gradient(135deg, #f69b3d, var(--orange-dark)); box-shadow: 0 7px 16px rgba(217,109,11,.22); }
+    .btn-secondary { color: var(--navy); background: #edf2f8; border: 1px solid #dce5ef; }
+    .btn svg { width: 18px; height: 18px; }
+
+    .result-area { padding: 0 18px 18px; }
+    .result-card {
+      display: flex; gap: 13px; align-items: flex-start; padding: 15px;
+      border: 1px solid var(--line); border-radius: 15px; background: #f8fafc;
+    }
+    .result-icon {
+      display: grid; place-items: center; flex: 0 0 39px; width: 39px; height: 39px;
+      border-radius: 12px; color: #607187; background: #e9eef4;
+    }
+    .result-card.success { background: var(--green-bg); border-color: #c8ead6; }
+    .result-card.success .result-icon { color: var(--green); background: #d5f0e0; }
+    .result-card.error { background: var(--red-bg); border-color: #f4d2d3; }
+    .result-card.error .result-icon { color: var(--red); background: #ffe0e1; }
+    .result-copy { min-width: 0; }
+    .result-label { margin: 0 0 3px; color: var(--muted); font-size: .69rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+    .result-message { margin: 0; color: var(--ink); font-size: .91rem; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+    .result-detail { margin: 5px 0 0; color: #647386; font-size: .76rem; line-height: 1.4; }
+    .spinner {
+      width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.35);
+      border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .manual {
+      margin-top: 15px; padding: 18px; background: white; border: 1px solid var(--line);
+      border-radius: 18px; box-shadow: 0 8px 24px rgba(12,34,59,.05);
+    }
+    .manual h2 { margin: 0 0 5px; color: var(--navy); font-size: 1rem; }
+    .manual p { margin: 0 0 13px; color: var(--muted); font-size: .8rem; }
+    .manual-row { display: grid; grid-template-columns: 1fr auto; gap: 9px; }
+    .manual input {
+      min-width: 0; min-height: 48px; padding: 0 13px; color: var(--ink);
+      border: 1px solid #d8e1eb; border-radius: 12px; outline: none; background: #fbfcfe;
+      text-transform: uppercase;
+    }
+    .manual input:focus { border-color: var(--orange); box-shadow: 0 0 0 3px rgba(242,140,40,.13); }
+    .manual .btn { min-width: 104px; }
+
+    .footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 17px 4px 0; color: #7b8999; font-size: .73rem;
+    }
+    .connection { display: inline-flex; align-items: center; gap: 7px; }
+    .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #aab5c1; }
+    .connection.ok .connection-dot { background: #1a9a5a; }
+    .connection.bad .connection-dot { background: #d34b50; }
+    .clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .notice {
+      display: none; margin: 0 18px 18px; padding: 11px 13px; border-radius: 11px;
+      color: #80520f; background: #fff7e8; border: 1px solid #f7dfb5;
+      font-size: .78rem; line-height: 1.45;
+    }
+    .notice.show { display: block; }
+    @media (max-width: 390px) {
+      .shell { width: min(100% - 20px, 620px); padding-top: 14px; }
+      .panel-head { padding: 15px; }
+      .scanner-wrap { padding: 13px 13px 0; }
+      .actions { padding: 14px 13px 15px; }
+      .result-area { padding: 0 13px 14px; }
+      .manual { padding: 15px; }
+      .btn { padding-inline: 9px; font-size: .81rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <img class="brand-logo" src="https://iili.io/CRhitctv.png" alt="Logotipo">
+      <p class="eyebrow">Controle de frequência</p>
+      <h1>Registro de Ponto</h1>
+      <p class="subtitle">Leitor de código de barras</p>
+    </header>
+
+    <section class="panel" aria-label="Leitor de código de barras">
+      <div class="panel-head">
+        <div class="panel-title">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v14M6 5v14M10 5v14M13 5v14M16 5v14M19 5v14M21 5v14"/></svg>
+          <span>Leitor de ponto</span>
+        </div>
+        <span class="live-pill" id="cameraPill"><span class="live-dot"></span><span id="cameraPillText">Câmera desligada</span></span>
+      </div>
+
+      <div class="scanner-wrap">
+        <div class="camera-stage" id="cameraStage">
+          <video id="video" muted playsinline autoplay></video>
+          <div class="camera-placeholder" id="cameraPlaceholder">
+            <svg viewBox="0 0 24 24" width="42" height="42" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5 16 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3l2-2z"/><circle cx="12" cy="13" r="3"/></svg>
+            <strong>Pronto para iniciar a leitura</strong>
+            <span>Toque em “Iniciar câmera” e permita o acesso à câmera do dispositivo.</span>
+          </div>
+          <div class="scan-frame" aria-hidden="true"></div>
+        </div>
+        <p class="camera-hint" id="cameraHint">Posicione o código de barras dentro da moldura.</p>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="startBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg>
+          Iniciar câmera
+        </button>
+        <button class="btn btn-secondary" id="stopBtn" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+          Pausar leitura
+        </button>
+      </div>
+
+      <div class="result-area" aria-live="polite">
+        <div class="result-card" id="resultCard">
+          <div class="result-icon" id="resultIcon">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>
+          </div>
+          <div class="result-copy">
+            <p class="result-label" id="resultLabel">Aguardando leitura</p>
+            <p class="result-message" id="resultMessage">O resultado da marcação aparecerá aqui.</p>
+            <p class="result-detail" id="resultDetail">Nenhum código enviado até o momento.</p>
+          </div>
+        </div>
+      </div>
+      <div class="notice" id="notice" role="status"></div>
+    </section>
+
+    <section class="manual" aria-label="Leitura manual">
+      <h2>Leitura manual</h2>
+      <p>Use esta opção caso não seja possível utilizar a câmera.</p>
+      <form class="manual-row" id="manualForm">
+        <input id="manualCode" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="80" placeholder="Digite o código do funcionário" aria-label="Código do funcionário">
+        <button class="btn btn-secondary" id="sendManualBtn" type="submit">Enviar</button>
+      </form>
+    </section>
+
+    <footer class="footer">
+      <span class="connection" id="connection"><span class="connection-dot"></span><span id="connectionText">Aguardando conexão</span></span>
+      <span class="clock" id="clock">--/--/---- --:--:--</span>
+    </footer>
+  </main>
+
+  <script>
+    /*
+     * CONFIGURAÇÃO
+     * Cole abaixo a URL completa do Web App do Apps Script, terminando em /exec.
+     * Exemplo de formato: https://script.google.com/macros/s/SEU_ID/exec
+     */
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyCfzV6yARRJciOWpku726CljDFz20dFDVeuoTaMN8tf7aFUiNosQJdB-JppHsePhfO/exec";
+
+    const els = {
+      video: document.getElementById("video"),
+      stage: document.getElementById("cameraStage"),
+      start: document.getElementById("startBtn"),
+      stop: document.getElementById("stopBtn"),
+      pill: document.getElementById("cameraPill"),
+      pillText: document.getElementById("cameraPillText"),
+      hint: document.getElementById("cameraHint"),
+      card: document.getElementById("resultCard"),
+      icon: document.getElementById("resultIcon"),
+      label: document.getElementById("resultLabel"),
+      message: document.getElementById("resultMessage"),
+      detail: document.getElementById("resultDetail"),
+      notice: document.getElementById("notice"),
+      manualForm: document.getElementById("manualForm"),
+      manualCode: document.getElementById("manualCode"),
+      sendManual: document.getElementById("sendManualBtn"),
+      connection: document.getElementById("connection"),
+      connectionText: document.getElementById("connectionText"),
+      clock: document.getElementById("clock")
+    };
+
+    let reader = null;
+    let cameraControls = null;
+    let processing = false;
+    let lastCode = "";
+    let lastReadAt = 0;
+    let requestSequence = 0;
+
+    const icons = {
+      info: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>',
+      success: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>',
+      error: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10M17 7 7 17"/></svg>'
+    };
+
+    function setResult(type, label, message, detail = "") {
+      els.card.className = "result-card" + (type === "success" ? " success" : type === "error" ? " error" : "");
+      els.icon.innerHTML = icons[type] || icons.info;
+      els.label.textContent = label;
+      els.message.textContent = message;
+      els.detail.textContent = detail;
+    }
+
+    function showNotice(message) {
+      els.notice.textContent = message;
+      els.notice.classList.add("show");
+    }
+    function hideNotice() {
+      els.notice.textContent = "";
+      els.notice.classList.remove("show");
+    }
+
+    function setConnection(state, message) {
+      els.connection.className = "connection" + (state ? " " + state : "");
+      els.connectionText.textContent = message;
+    }
+
+    function setCameraState(active) {
+      els.pill.classList.toggle("active", active);
+      els.pillText.textContent = active ? "Câmera ativa" : "Câmera desligada";
+      els.stage.classList.toggle("scanning", active);
+      els.start.disabled = active || processing;
+      els.stop.disabled = !active;
+    }
+
+    function normalizeCode(raw) {
+      let code = String(raw || "").trim().toUpperCase();
+      // Alguns leitores retornam os delimitadores Code 39 (*); o Apps Script espera F001.
+      if (code.startsWith("*") && code.endsWith("*") && code.length >= 3) {
+        code = code.slice(1, -1);
+      }
+      return code.trim();
+    }
+
+    function jsonpRequest(code) {
+      return new Promise((resolve, reject) => {
+        if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL.includes("COLE_AQUI")) {
+          reject(new Error("Configure a URL de implantação do Google Apps Script no início do JavaScript."));
+          return;
+        }
+        const callbackName = "__pontoCallback_" + Date.now() + "_" + (++requestSequence);
+        const script = document.createElement("script");
+        const timeout = window.setTimeout(() => finish(new Error("Tempo de resposta excedido. Verifique a conexão e tente novamente.")), 15000);
+        let completed = false;
+
+        function finish(error, data) {
+          if (completed) return;
+          completed = true;
+          clearTimeout(timeout);
+          try { delete window[callbackName]; } catch (_) { window[callbackName] = undefined; }
+          script.remove();
+          if (error) reject(error); else resolve(data);
+        }
+
+        window[callbackName] = data => finish(null, data);
+        script.onerror = () => finish(new Error("Não foi possível conectar ao servidor. Verifique a internet."));
+        const separator = APPS_SCRIPT_URL.includes("?") ? "&" : "?";
+        script.src = APPS_SCRIPT_URL + separator +
+          "codigo=" + encodeURIComponent(code) +
+          "&callback=" + encodeURIComponent(callbackName) +
+          "&_=" + Date.now();
+        document.head.appendChild(script);
+      });
+    }
+
+    async function submitCode(rawCode) {
+      const code = normalizeCode(rawCode);
+      if (!code) {
+        setResult("error", "Código inválido", "Informe um código de funcionário válido.");
+        return;
+      }
+      if (processing) return;
+
+      const now = Date.now();
+      if (code === lastCode && now - lastReadAt < 2500) return;
+      lastCode = code;
+      lastReadAt = now;
+      processing = true;
+      els.start.disabled = true;
+      els.sendManual.disabled = true;
+      setResult("info", "Processando leitura", "Enviando código ao sistema…", "Código: " + code);
+      setConnection("", "Conectando ao servidor");
+
+      try {
+        const response = await jsonpRequest(code);
+        if (!response || typeof response.ok !== "boolean" || typeof response.msg !== "string") {
+          throw new Error("O servidor retornou uma resposta em formato inesperado.");
+        }
+        if (response.ok) {
+          setResult("success", "Ponto registrado", response.msg, "Código identificado: " + code);
+          setConnection("ok", "Servidor respondeu");
+          if (navigator.vibrate) navigator.vibrate(90);
+        } else {
+          setResult("error", "Não foi possível registrar", response.msg, "Código identificado: " + code);
+          setConnection("ok", "Servidor respondeu");
+          if (navigator.vibrate) navigator.vibrate([50, 50, 50]);
+        }
+      } catch (error) {
+        setResult("error", "Falha na comunicação", error.message || "Não foi possível concluir a operação.", "Código: " + code + ". Confirme o status antes de tentar novamente.");
+        setConnection("bad", "Falha de conexão");
+      } finally {
+        processing = false;
+        els.sendManual.disabled = false;
+        els.start.disabled = !!cameraControls;
+        if (cameraControls) els.hint.textContent = "Leitor ativo. Posicione o próximo código dentro da moldura.";
+      }
+    }
+
+    async function startCamera() {
+      hideNotice();
+      if (!window.isSecureContext && location.hostname !== "localhost") {
+        showNotice("A câmera exige uma conexão segura (HTTPS). Abra esta página por um endereço HTTPS.");
+        setResult("error", "Conexão não segura", "O navegador bloqueou o acesso à câmera.", "Publique o HTML em um serviço com HTTPS.");
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showNotice("Este navegador não disponibiliza acesso à câmera. Atualize o navegador ou utilize a leitura manual.");
+        return;
+      }
+      if (!window.ZXing || !ZXing.BrowserMultiFormatReader) {
+        showNotice("A biblioteca de leitura não carregou. Verifique a conexão com a internet e recarregue a página.");
+        return;
+      }
+
+      try {
+        els.start.disabled = true;
+        els.hint.textContent = "Solicitando acesso à câmera…";
+        const hints = new Map();
+        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_39]);
+        hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+        reader = new ZXing.BrowserMultiFormatReader(hints, 250);
+
+        cameraControls = await reader.decodeFromConstraints(
+          { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+          els.video,
+          (result, error) => {
+            if (result && !processing) {
+              const text = result.getText();
+              if (text) submitCode(text);
+            }
+          }
+        );
+
+        els.video.classList.add("ready");
+        setCameraState(true);
+        els.hint.textContent = "Leitor ativo. Posicione o código dentro da moldura.";
+        setResult("info", "Leitor pronto", "Aponte a câmera para o código de barras do funcionário.");
+      } catch (error) {
+        cameraControls = null;
+        setCameraState(false);
+        els.start.disabled = false;
+        let message = "Não foi possível iniciar a câmera.";
+        if (error && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError")) {
+          message = "A permissão da câmera foi negada. Autorize o acesso à câmera nas configurações do navegador.";
+        } else if (error && (error.name === "NotFoundError" || error.name === "DevicesNotFoundError")) {
+          message = "Nenhuma câmera foi encontrada neste dispositivo.";
+        } else if (error && (error.name === "NotReadableError" || error.name === "TrackStartError")) {
+          message = "A câmera está sendo utilizada por outro aplicativo. Feche-o e tente novamente.";
+        }
+        showNotice(message);
+        setResult("error", "Câmera indisponível", message);
+        els.hint.textContent = "Verifique as permissões da câmera ou utilize a leitura manual.";
+      }
+    }
+
+    function stopCamera() {
+      try {
+        if (cameraControls) cameraControls.stop();
+        if (reader) reader.reset();
+      } catch (_) {}
+      cameraControls = null;
+      reader = null;
+      if (els.video.srcObject) {
+        els.video.srcObject.getTracks().forEach(track => track.stop());
+        els.video.srcObject = null;
+      }
+      els.video.classList.remove("ready");
+      setCameraState(false);
+      els.hint.textContent = "Câmera pausada. Toque em “Iniciar câmera” para continuar.";
+    }
+
+    els.start.addEventListener("click", startCamera);
+    els.stop.addEventListener("click", stopCamera);
+    els.manualForm.addEventListener("submit", event => {
+      event.preventDefault();
+      const code = els.manualCode.value;
+      if (!code.trim()) {
+        els.manualCode.focus();
+        setResult("error", "Código não informado", "Digite o código do funcionário para continuar.");
+        return;
+      }
+      submitCode(code);
+      els.manualCode.value = "";
+    });
+
+    function updateClock() {
+      els.clock.textContent = new Intl.DateTimeFormat("pt-BR", {
+        day: "2-digit", month: "2-digit", year: "numeric",
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      }).format(new Date());
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && cameraControls) stopCamera();
+    });
+    window.addEventListener("pagehide", stopCamera);
+
+    if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL.includes("COLE_AQUI")) {
+      setConnection("", "URL do servidor pendente");
+    } else {
+      setConnection("", "Servidor configurado");
+    }
+  </script>
+</body>
+</html>
