@@ -304,6 +304,8 @@
     let lastCode = "";
     let lastReadAt = 0;
     let requestSequence = 0;
+    let seenCode = "";   // último crachá visto pela câmera
+    let seenAt = 0;
 
     const icons = {
       info: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>',
@@ -465,9 +467,17 @@
           cameraConstraints,
           els.video,
           (result, scanError) => {
-            if (result && !processing) {
-              const decodedText = result.getText();
-              if (decodedText) submitCode(decodedText);
+            if (result) {
+              const code = normalizeCode(result.getText());
+              const now = Date.now();
+              if (code && code === seenCode && now - seenAt < 5000) {
+                // Mesmo crachá ainda na frente da câmera: não envia de novo.
+                seenAt = now;
+              } else if (code && !processing) {
+                seenCode = code;
+                seenAt = now;
+                submitCode(code);
+              }
             }
 
             // Quadros sem código geram erros esperados e não devem interromper a leitura.
