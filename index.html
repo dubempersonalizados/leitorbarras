@@ -445,29 +445,21 @@
         els.start.disabled = true;
         els.hint.textContent = "Localizando a câmera traseira…";
 
-        // Leitor multi-formato do ZXing para navegador, compatível com Code 39.
-        reader = new ZXingBrowser.BrowserMultiFormatReader();
-
-        let selectedDeviceId = null;
-        try {
-          const devices = await navigator.mediaDevices.enumerateDevices();
-          const videoDevices = devices.filter(device => device.kind === "videoinput");
-          if (videoDevices && videoDevices.length) {
-            const rearCamera = videoDevices.find(device =>
-              /back|rear|environment|traseir|ambiente/i.test(device.label || "")
-            );
-            selectedDeviceId = (rearCamera || videoDevices[videoDevices.length - 1]).deviceId || null;
-          }
-        } catch (deviceError) {
-          console.warn("Lista de câmeras indisponível; será usada a câmera traseira padrão.", deviceError);
-        }
+        // Lê somente Code 39 e procura com mais esforço (várias linhas e rotação).
+        const hints = new Map([
+          [2, [ZXingBrowser.BarcodeFormat.CODE_39]], // POSSIBLE_FORMATS
+          [3, true]                                  // TRY_HARDER
+        ]);
+        reader = new ZXingBrowser.BrowserMultiFormatReader(hints, {
+          delayBetweenScanAttempts: 120
+        });
 
         els.hint.textContent = "Iniciando câmera e ajustando foco…";
+        // O navegador escolhe a câmera traseira principal. Escolher pelo nome podia
+        // abrir a ultra-angular ou a macro, que não focam o crachá.
         const cameraConstraints = {
           audio: false,
-          video: selectedDeviceId
-            ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-            : { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
         };
         cameraControls = await reader.decodeFromConstraints(
           cameraConstraints,
