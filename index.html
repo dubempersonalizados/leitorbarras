@@ -8,7 +8,7 @@
   <title>Registro de Ponto | Leitor</title>
 
   <!-- Leitura de códigos de barras no navegador. -->
-  <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+  <script src="https://unpkg.com/@zxing/browser@0.1.5"></script>
 
   <style>
     :root {
@@ -89,7 +89,7 @@
     }
     video {
       position: absolute; inset: 0; width: 100%; height: 100%;
-      object-fit: cover; opacity: 0; transition: opacity .25s ease;
+      object-fit: contain; opacity: 0; transition: opacity .25s ease;
     }
     video.ready { opacity: 1; }
     .camera-placeholder {
@@ -199,7 +199,7 @@
 <body>
   <main class="shell">
     <header class="topbar">
-      <img class="brand-logo" src="https://iili.io/CRhitctv.png" alt="Logotipo">
+      <img class="brand-logo" src="https://iili.io/bWMM1cpk.jpg" alt="Logotipo">
       <p class="eyebrow">Controle de frequência</p>
       <h1>Registro de Ponto</h1>
       <p class="subtitle">Leitor de código de barras</p>
@@ -274,7 +274,7 @@
      * Cole abaixo a URL completa do Web App do Apps Script, terminando em /exec.
      * Exemplo de formato: https://script.google.com/macros/s/SEU_ID/exec
      */
-    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyCfzV6yARRJciOWpku726CljDFz20dFDVeuoTaMN8tf7aFUiNosQJdB-JppHsePhfO/exec";
+    const APPS_SCRIPT_URL = "COLE_AQUI_A_URL_COMPLETA_DO_WEB_APP";
 
     const els = {
       video: document.getElementById("video"),
@@ -426,66 +426,122 @@
 
     async function startCamera() {
       hideNotice();
+
       if (!window.isSecureContext && location.hostname !== "localhost") {
         showNotice("A câmera exige uma conexão segura (HTTPS). Abra esta página por um endereço HTTPS.");
-        setResult("error", "Conexão não segura", "O navegador bloqueou o acesso à câmera.", "Publique o HTML em um serviço com HTTPS.");
+        setResult("error", "Conexão não segura", "O navegador bloqueou o acesso à câmera.", "Publique o HTML em um serviço HTTPS.");
         return;
       }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         showNotice("Este navegador não disponibiliza acesso à câmera. Atualize o navegador ou utilize a leitura manual.");
         return;
       }
-      if (!window.ZXing || !ZXing.BrowserMultiFormatReader) {
+      if (!window.ZXingBrowser || !ZXingBrowser.BrowserMultiFormatReader) {
         showNotice("A biblioteca de leitura não carregou. Verifique a conexão com a internet e recarregue a página.");
         return;
       }
 
       try {
         els.start.disabled = true;
-        els.hint.textContent = "Solicitando acesso à câmera…";
-        const hints = new Map();
-        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_39]);
-        hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
-        reader = new ZXing.BrowserMultiFormatReader(hints, 250);
+        els.hint.textContent = "Localizando a câmera traseira…";
 
+        // Leitor multi-formato do ZXing para navegador, compatível com Code 39.
+        reader = new ZXingBrowser.BrowserMultiFormatReader();
+
+        let selectedDeviceId = null;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoDevices = devices.filter(device => device.kind === "videoinput");
+          if (videoDevices && videoDevices.length) {
+            const rearCamera = videoDevices.find(device =>
+              /back|rear|environment|traseir|ambiente/i.test(device.label || "")
+            );
+            selectedDeviceId = (rearCamera || videoDevices[videoDevices.length - 1]).deviceId || null;
+          }
+        } catch (deviceError) {
+          console.warn("Lista de câmeras indisponível; será usada a câmera traseira padrão.", deviceError);
+        }
+
+        els.hint.textContent = "Iniciando câmera e ajustando foco…";
+        const cameraConstraints = {
+          audio: false,
+          video: selectedDeviceId
+            ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+            : { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        };
         cameraControls = await reader.decodeFromConstraints(
-          { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+          cameraConstraints,
           els.video,
-          (result, error) => {
+          (result, scanError) => {
             if (result && !processing) {
-              const text = result.getText();
-              if (text) submitCode(text);
+              const decodedText = result.getText();
+              if (decodedText) submitCode(decodedText);
+            }
+
+            // Quadros sem código geram erros esperados e não devem interromper a leitura.
+            if (scanError) {
+              const expectedErrorNames = ["NotFoundException", "ChecksumException", "FormatException"];
+              const expectedScanError = expectedErrorNames.some(name =>
+                typeof ZXingBrowser[name] === "function" && scanError instanceof ZXingBrowser[name]
+              );
+              if (!expectedScanError) console.warn("Aviso durante a leitura:", scanError);
             }
           }
         );
 
+        // Solicita foco contínuo quando o aparelho oferece esse recurso.
+        try {
+          const track = els.video.srcObject && els.video.srcObject.getVideoTracks()[0];
+          if (track && track.applyConstraints) {
+            const capabilities = track.getCapabilities ? track.getCapabilities() : {};
+            if (capabilities.focusMode && capabilities.focusMode.includes("continuous")) {
+              await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+            }
+          }
+        } catch (focusError) {
+          console.info("Foco contínuo não disponível neste dispositivo.", focusError);
+        }
+
         els.video.classList.add("ready");
         setCameraState(true);
-        els.hint.textContent = "Leitor ativo. Posicione o código dentro da moldura.";
-        setResult("info", "Leitor pronto", "Aponte a câmera para o código de barras do funcionário.");
+        els.hint.textContent = "Leitor ativo. Aproxime o código de barras e mantenha-o nítido dentro da área.";
+        setResult("info", "Leitor pronto", "Aponte a câmera para o código de barras do funcionário.", "Leitura automática de Code 39 habilitada.");
       } catch (error) {
+        if (cameraControls && cameraControls.stop) {
+          try { cameraControls.stop(); } catch (_) {}
+        }
         cameraControls = null;
+        if (reader && reader.reset) {
+          try { reader.reset(); } catch (_) {}
+        }
+        reader = null;
         setCameraState(false);
         els.start.disabled = false;
+
         let message = "Não foi possível iniciar a câmera.";
         if (error && (error.name === "NotAllowedError" || error.name === "PermissionDeniedError")) {
-          message = "A permissão da câmera foi negada. Autorize o acesso à câmera nas configurações do navegador.";
+          message = "A permissão da câmera foi negada. Autorize o acesso nas configurações do navegador.";
         } else if (error && (error.name === "NotFoundError" || error.name === "DevicesNotFoundError")) {
           message = "Nenhuma câmera foi encontrada neste dispositivo.";
         } else if (error && (error.name === "NotReadableError" || error.name === "TrackStartError")) {
           message = "A câmera está sendo utilizada por outro aplicativo. Feche-o e tente novamente.";
+        } else if (error && error.message) {
+          message = error.message;
         }
         showNotice(message);
         setResult("error", "Câmera indisponível", message);
         els.hint.textContent = "Verifique as permissões da câmera ou utilize a leitura manual.";
+        console.error("Falha ao iniciar leitor:", error);
       }
     }
 
     function stopCamera() {
       try {
-        if (cameraControls) cameraControls.stop();
-        if (reader) reader.reset();
-      } catch (_) {}
+        if (cameraControls && cameraControls.stop) cameraControls.stop();
+        if (reader && reader.reset) reader.reset();
+      } catch (error) {
+        console.warn("Aviso ao encerrar a câmera:", error);
+      }
       cameraControls = null;
       reader = null;
       if (els.video.srcObject) {
